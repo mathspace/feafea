@@ -45,6 +45,19 @@ assert ev.evaluate(compiled_config, "enable_feature_X", "user_1", {"user_type": 
 assert ev.evaluate(compiled_config, "enable_feature_X", "user_2", {"user_type": "beta"}) == True
 ```
 
+## Development
+
+Install [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer, then run:
+
+```bash
+uv sync --locked
+uv run --locked python -m pytest
+uv run --locked ruff check .
+```
+
+Run `./scripts/generate_coverage_report.sh` for the local coverage report.
+Use `uv lock --upgrade` to update the locked dependencies.
+
 ## Concepts
 
 - **Feature Flag**: A named flag of either int, str or bool type. It has two or

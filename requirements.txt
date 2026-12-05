@@ -1,3 +1,0 @@
-jsonschema
-prometheus-client
-dill

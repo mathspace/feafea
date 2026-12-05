@@ -1,5 +1,7 @@
 import unittest
+
 from src.feafea import _FilterSet
+
 
 class TestAttributeOnlyFilters(unittest.TestCase):
     def test_simple(self):
@@ -196,7 +198,7 @@ class TestAttributeOnlyFilters(unittest.TestCase):
         cases = [
             ("8 in attr:a", {"a": "not_a_set"}),
             ("attr:a intersects [5,6]", {"a": 5}),  # a must be a set
-            ("attr:a > 8", {"a": set([1, 2, 3])}),
+            ("attr:a > 8", {"a": {1, 2, 3}}),
             ("attr:a > 8", {"a": "not_a_number"}),
             ("attr:a > 'not_a_str'", {"a": 8}),
             ("1 in attr:a", {"a": [1, 2, 3]}),  # not a set

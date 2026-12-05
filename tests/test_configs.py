@@ -64,9 +64,8 @@ class TestHumanDuration(unittest.TestCase):
             "5s",
         ]
         for dur in cases:
-            with self.subTest(dur):
-                with self.assertRaises(ValueError):
-                    _seconds_from_human_duration(dur)
+            with self.subTest(dur), self.assertRaises(ValueError):
+                _seconds_from_human_duration(dur)
 
 
 class TestValidConfig(unittest.TestCase):
@@ -289,9 +288,8 @@ class TestInvalidConfigs(unittest.TestCase):
             ({"alias": "non_existing"}, ValueError, "unknown flag"),
         ]
         for case, expected_err, regex in cases:
-            with self.subTest(case):
-                with self.assertRaisesRegex(expected_err, regex):
-                    CompiledConfig.from_dict({"flags": {"a": case}})
+            with self.subTest(case), self.assertRaisesRegex(expected_err, regex):
+                CompiledConfig.from_dict({"flags": {"a": case}})
 
         with self.assertRaisesRegex(ValueError, "already an alias"):
             CompiledConfig.from_dict(
@@ -342,9 +340,8 @@ class TestInvalidConfigs(unittest.TestCase):
         ]
 
         for case, expected_err, regex in cases:
-            with self.subTest(case):
-                with self.assertRaisesRegex(expected_err, regex, msg=f"case={case}"):
-                    CompiledConfig.from_dict({**tpl_config, "rules": {"r1": case}})
+            with self.subTest(case), self.assertRaisesRegex(expected_err, regex, msg=f"case={case}"):
+                CompiledConfig.from_dict({**tpl_config, "rules": {"r1": case}})
 
         circular_config = {
             "flags": {
