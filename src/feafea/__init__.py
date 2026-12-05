@@ -486,8 +486,7 @@ class _FilterSet:
             if filter_name not in self._filters:
                 return ("BOOL", False, None)
             assert isinstance(filter_name, str)
-            seen.add(filter_name)
-            return self._inline(self._filters[filter_name], seen, sets, flag_refs, rule_refs)
+            return self._inline(self._filters[filter_name], seen | {filter_name}, sets, flag_refs, rule_refs)
 
         if f0 in {"IN", "NOTIN", "INTERSECTS"}:
             assert isinstance(f2, int)
@@ -556,14 +555,16 @@ class _FilterSet:
                         else:
                             assert False, "unreachable"  # pragma: no cover
                     case "FLAG":
-                        # Further stages of compilation ensure that the referenced flag here
-                        # exists and has the same type as the inferred type from the filter.
-                        # This will therefore never raise an exception.
+                        # Undefined flag references are false. Ordered comparisons
+                        # require compatible types to avoid raising at evaluation time.
                         if sym_name not in defined_flags:
                             return "False"
                         lhs = f"flags[{sym_name!r}].eval(attributes).variant"
                         if op in {"IN", "NOTIN"}:
                             return f"{lhs} {self._py_op_map[op]} sets[{arg2!r}]"
+                        elif op in {"LT", "LE", "GT", "GE"}:
+                            compat_types = "str" if isinstance(arg2, str) else "(int, float)"
+                            return f"(lambda value: isinstance(value, {compat_types}) and value {self._py_op_map[op]} {arg2!r})({lhs})"
                         else:
                             return f"{lhs} {self._py_op_map[op]} {arg2!r}"
                     case "ATTR":
@@ -783,8 +784,8 @@ class CompiledConfig:
 
         # Build compiled flags for aliases.
 
-        alias_names = {n for n, f in c["flags"].items() if "alias" in f}
-        for flag_name, f in c["flags"].items():
+        alias_names = {n for n, f in c.get("flags", {}).items() if "alias" in f}
+        for flag_name, f in c.get("flags", {}).items():
             if "alias" not in f:
                 continue
             alias = f["alias"]
