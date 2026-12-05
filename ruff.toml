@@ -1,1 +1,5 @@
 line-length = 200
+
+[lint.per-file-ignores]
+# Dynamic compilation is intentional; keep slot order and API defaults unchanged.
+"src/feafea/__init__.py" = ["S102", "RUF023", "B006"]

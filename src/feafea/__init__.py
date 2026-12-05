@@ -1,25 +1,25 @@
 from __future__ import annotations
-import re
-import logging
+
 import datetime
-import dill
-import os
-import time
 import json
-import jsonschema
+import logging
+import os
+import re
 import threading
-from collections.abc import Callable
+import time
 from collections import defaultdict
-from typing import Any, Iterable, Literal, Mapping, Set
+from collections.abc import Callable, Iterable, Mapping
 from hashlib import md5
+from typing import Any, ClassVar, Literal
 
+import dill
+import jsonschema
 from prometheus_client import Histogram
-
 
 logger = logging.getLogger(__name__)
 
 type Variant = str | bool | int
-type AttributeSet = Set[str] | Set[int]
+type AttributeSet = set[str] | set[int]
 type AttributeValue = None | str | bool | int | float | AttributeSet
 type Attributes = Mapping[str, AttributeValue]
 type DictConfig = Mapping[str, Any]
@@ -44,7 +44,7 @@ def _hash_percent(s: str, seed: str = "") -> float:
     """
     return (
         int.from_bytes(
-            md5(f"{seed}:{s}".encode("utf-8")).digest(),
+            md5(f"{seed}:{s}".encode()).digest(),
             byteorder="big",  # Being explicit to survive future default changes.
             signed=False,  # Being explicit to survive future default changes.
         )
@@ -329,7 +329,7 @@ def _parse_filter(f: str) -> _ParsedFilter:
             if tokens[0][0] != "SET":
                 raise ValueError(f"expected a set ([...]) after {op!r}")
             values = tokens.pop(0)[1]
-            if len(set(type(v) for v in values)) > 1:
+            if len({type(v) for v in values}) > 1:
                 # The token regex for set ensures that at least one element is
                 # present so we don't have to check for empty set here.
                 raise ValueError("set values must all be of the same type")
@@ -380,7 +380,7 @@ class _FilterSet:
 
     __slots__ = ("_filters", "_sets")
 
-    _py_op_map = {
+    _py_op_map: ClassVar[dict[str, str]] = {
         "AND": "and",
         "OR": "or",
         "EQ": "==",
@@ -783,7 +783,7 @@ class CompiledConfig:
 
         # Build compiled flags for aliases.
 
-        alias_names = set(n for n, f in c["flags"].items() if "alias" in f)
+        alias_names = {n for n, f in c["flags"].items() if "alias" in f}
         for flag_name, f in c["flags"].items():
             if "alias" not in f:
                 continue
@@ -804,7 +804,7 @@ class CompiledConfig:
         # Compile set of all flag,variant pairs for later validation of rule
         # references.
 
-        all_variants = set((flag.name, v) for flag in flags.values() for v in flag.variants)
+        all_variants = {(flag.name, v) for flag in flags.values() for v in flag.variants}
 
         # Parse all the named filters and validate usage of all flags and rules.
 
@@ -822,13 +822,13 @@ class CompiledConfig:
 
             # Rule validations
 
-            referenced_variants = set((flag, variant) for flag, variant in r.get("variants", {}).items())
+            referenced_variants = set(r.get("variants", {}).items())
 
             valid_variants = referenced_variants.intersection(all_variants)
 
             # Rule compilation.
 
-            py_flag = {f: [] for f in set(flag for flag, _ in valid_variants)}
+            py_flag = {f: [] for f in {flag for flag, _ in valid_variants}}
             py_common = []
 
             globals: dict[str, Any] = {
@@ -876,7 +876,7 @@ class CompiledConfig:
                 # - variant: The variant evaluated
                 # - None: The rule does not apply
                 lines = ["def a(attributes):"]
-                lines += list(f"  {line}" for line in (py_common + py_lines))
+                lines += [f"  {line}" for line in (py_common + py_lines)]
                 lines += ["  return None"]
                 lines_str = "\n".join(lines)
                 code = compile(lines_str, "", "exec")

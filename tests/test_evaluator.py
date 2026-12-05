@@ -59,8 +59,9 @@ class TestEvaluator(unittest.TestCase):
             evaluator.evaluate(self._valid_config, "z")
 
         invalid_attributes = [
+            (None, "must be a dict"),
             ("non_dict", "must be a dict"),
-            (set([1, 2]), "must be a dict"),
+            ({1, 2}, "must be a dict"),
             ([], "must be a dict"),
             ({99: 11}, "attribute key must be a string"), # int key
             ({"b": (1, 2, 3)}, "attribute value must be"), # tuple
@@ -95,9 +96,8 @@ class TestEvaluator(unittest.TestCase):
         ]
 
         for attrs in invalid_attributes:
-            with self.subTest(attrs=attrs):
-                with self.assertRaises(TypeError):
-                    evaluator.evaluate(config, "test_flag", attrs)
+            with self.subTest(attrs=attrs), self.assertRaises(TypeError):
+                evaluator.evaluate(config, "test_flag", attrs)
 
     def test_local_evaluator_evaluation(self):
         evaluator = Evaluator()
