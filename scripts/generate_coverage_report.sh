@@ -9,7 +9,7 @@ set +e
 echo "🧪 Running tests with coverage..."
 
 # Run tests with coverage (continue even if coverage requirement fails)
-python -m pytest tests/ --cov=src/feafea --cov-report=xml --cov-report=html --cov-report=term-missing || true
+uv run --locked python -m pytest tests/ --cov=src/feafea --cov-report=xml --cov-report=html --cov-report=term-missing || true
 
 echo ""
 echo "📊 Generating coverage report..."
@@ -19,7 +19,7 @@ echo "## 📊 Test Coverage Report" > coverage_report.md
 echo "" >> coverage_report.md
 
 # Get coverage percentage (extract the percentage value from the TOTAL line)
-COVERAGE=$(coverage report | grep TOTAL | grep -o '[0-9]\+\.[0-9]\+%' | sed 's/%//')
+COVERAGE=$(uv run --locked coverage report | grep TOTAL | grep -o '[0-9]\+\.[0-9]\+%' | sed 's/%//')
 
 # Add summary with emoji based on coverage
 if python3 -c "import sys; sys.exit(0 if float('$COVERAGE') >= 100 else 1)"; then
@@ -34,7 +34,7 @@ echo "" >> coverage_report.md
 echo "### 📋 Detailed Coverage Report" >> coverage_report.md
 echo "" >> coverage_report.md
 echo '```' >> coverage_report.md
-coverage report --show-missing >> coverage_report.md
+uv run --locked coverage report --show-missing >> coverage_report.md
 echo '```' >> coverage_report.md
 
 # Add missing coverage section if needed
@@ -44,7 +44,7 @@ if ! python3 -c "import sys; sys.exit(0 if float('$COVERAGE') >= 100 else 1)"; t
     echo "" >> coverage_report.md
     echo "The following lines need to be covered by tests:" >> coverage_report.md
     echo '```' >> coverage_report.md
-    coverage report --show-missing | grep -E "^src/" | grep -v "100%" >> coverage_report.md 2>/dev/null || echo "No specific missing lines found" >> coverage_report.md
+    uv run --locked coverage report --show-missing | grep -E "^src/" | grep -v "100%" >> coverage_report.md 2>/dev/null || echo "No specific missing lines found" >> coverage_report.md
     echo '```' >> coverage_report.md
     echo "" >> coverage_report.md
     echo "💡 **Tip:** Open \`htmlcov/index.html\` in your browser to see detailed coverage highlighting." >> coverage_report.md
@@ -62,12 +62,12 @@ echo ""
 
 # Display summary
 echo "📊 Coverage Summary:"
-coverage report
+uv run --locked coverage report
 
 echo ""
 
 # Check coverage requirement (same as CI)
-if coverage report --fail-under=100 >/dev/null 2>&1; then
+if uv run --locked coverage report --fail-under=100 >/dev/null 2>&1; then
 echo "✅ Coverage requirement met: ${COVERAGE}% 🎉"
 exit 0
 else
@@ -75,6 +75,6 @@ echo "❌ Coverage requirement not met: ${COVERAGE}% (required: 100%)"
 echo ""
 echo "💡 To see detailed coverage:"
 echo "   - Open htmlcov/index.html in your browser"
-echo "   - Or run: coverage report --show-missing"
+echo "   - Or run: uv run --locked coverage report --show-missing"
 exit 1
 fi

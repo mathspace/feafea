@@ -1,0 +1,32 @@
+[build-system]
+requires = ["uv_build>=0.9.5,<0.14"]
+build-backend = "uv_build"
+
+[project]
+name = "feafea"
+version = "0.1.0"
+description = "A simple feature flag system"
+readme = "Readme.md"
+requires-python = ">=3.12"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+authors = [{ name = "Mathspace Pty. Ltd.", email = "mbehabadi@mathspace.com.au" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "dill>=0.4.1",
+    "jsonschema>=4.26.0",
+    "prometheus-client>=0.26.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/mathspace/feafea"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+]
