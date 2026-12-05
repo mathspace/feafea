@@ -14,7 +14,6 @@ from typing import Any, ClassVar, Literal
 
 import dill
 import jsonschema
-from prometheus_client import Histogram
 
 logger = logging.getLogger(__name__)
 
@@ -24,12 +23,17 @@ type AttributeValue = None | str | bool | int | float | AttributeSet
 type Attributes = Mapping[str, AttributeValue]
 type DictConfig = Mapping[str, Any]
 
+_ATTRIBUTE_VALUE_TYPES = (str, int, float, bool, set, type(None))
+
 
 # HACK: Use checksum of this file as the version for calculating the checksum
 # of the compiled config. This is a hack to ensure that the compiled config is
 # invalidated when the evaluator code changes.
 with open(__file__, "rb") as f:
     _feafea_checksum = md5(f.read()).hexdigest()
+
+
+_checksum_prefix = md5((_feafea_checksum + "-").encode())
 
 
 def _hash_percent(s: str, seed: str = "") -> float:
@@ -48,8 +52,25 @@ def _hash_percent(s: str, seed: str = "") -> float:
             byteorder="big",  # Being explicit to survive future default changes.
             signed=False,  # Being explicit to survive future default changes.
         )
-        / (1 << 128)  # md5 hash is 128 bits long.
+        * (2.0 ** -128)  # Scale the 128-bit digest by an exact binary power.
         * 100
+    )
+
+
+
+def _in_split(attributes: Attributes, name: str, lower: float, upper: float) -> bool:
+    """Check a scalar or each member of a set against the same split interval."""
+    if isinstance(attributes.get(name), set):
+        values = attributes[name]
+    else:
+        value = attributes.get(name)
+        if type(value) is str:
+            return lower <= _hash_percent(value, attributes.get("__seed", "")) < upper
+        # Building the singleton also preserves the hashability check for subclasses.
+        values = {value}
+    return any(
+        value is not None and lower <= _hash_percent(str(value), attributes.get("__seed", "")) < upper
+        for value in values
     )
 
 
@@ -81,6 +102,9 @@ _filter_token_re = re.compile(
         # The order of the patterns is important. Generally, we want to match
         # the longest possible token first.
         for name, pattern in [
+            # These common tokens have disjoint prefixes from the other alternatives.
+            ("SPACE", r"\s+"),
+            ("ATTR", r"attr:[a-zA-Z][a-zA-Z0-9_]*"),
             # Literals
             ("BOOL", r"true\b|false\b"),
             ("STR", r'"[^"]*"|\'[^\']*\''),
@@ -113,14 +137,11 @@ _filter_token_re = re.compile(
             ("LPAREN", r"\("),
             ("RPAREN", r"\)"),
             ("COMMA", r","),
-            ("ATTR", r"attr:[a-zA-Z][a-zA-Z0-9_]*"),
             ("FLAG", r"flag:[a-zA-Z_][a-zA-Z0-9_]*"),
             ("FILTER", r"filter:[a-zA-Z_][a-zA-Z0-9_]*"),
             ("RULE", r"rule:[a-zA-Z_][a-zA-Z0-9_]*"),
             # Functions
             ("FUNC", r"insplit\b"),
-            # Whitespace
-            ("SPACE", r"\s+"),
             # Ensures we always have at least one token next in the list so we
             # won't have to check if token list is empty before indexing it in parse
             # stage.
@@ -378,7 +399,7 @@ class _FilterSet:
     and ensuring no circular references occur.
     """
 
-    __slots__ = ("_filters", "_sets")
+    __slots__ = ("_filters", "_sets", "_predicate_code", "_parsed_by_text")
 
     _py_op_map: ClassVar[dict[str, str]] = {
         "AND": "and",
@@ -396,6 +417,8 @@ class _FilterSet:
     }
 
     def __init__(self):
+        self._predicate_code = {}
+        self._parsed_by_text: dict[str, _ParsedFilter] = {}
         self._filters: dict[str, _ParsedFilter] = {}
         self._sets: list[set] = []
 
@@ -416,9 +439,15 @@ class _FilterSet:
         return f0, f1, f2
 
     def parse(self, name: str, filter: str):
-        pf = _parse_filter(filter)
-        pf = self._extract_set_literals(pf)
-        self._filters[name] = pf
+        # Set literals must be materialized separately for each occurrence.
+        if type(filter) is str and "[" not in filter:
+            parsed = self._parsed_by_text.get(filter)
+            if parsed is None:
+                parsed = _parse_filter(filter)
+                self._parsed_by_text[filter] = parsed
+        else:
+            parsed = self._extract_set_literals(_parse_filter(filter))
+        self._filters[name] = parsed
 
     def _optimize(self, f: _ParsedFilter) -> _ParsedFilter:
         """
@@ -534,23 +563,8 @@ class _FilterSet:
                     case "FUNC":
                         func_name, func_args = sym_name, sym_args[0]
                         if func_name == "insplit":
-                            # We have two types of attributes we need to handle,
-                            # sets and single values. All values and set values
-                            # must be handled. For single values, we convert
-                            # them to strings, hash them to a float between 0
-                            # and 100 and check if they fall within the range of
-                            # the two given numbers. For set values, we check if
-                            # any value in the set after conversion to string
-                            # and hashing falls within the range of the two
-                            # given numbers.
-                            #
-                            # A __seed attribute is expected to exist in the
-                            # attributes dict. This will be set by the rule
-                            # evaluator.
-                            attr_name, min_val, max_val = func_args
-
-                            all_to_set = f"attributes[{attr_name[1]!r}] if isinstance(attributes.get({attr_name[1]!r}), set) else set([attributes.get({attr_name[1]!r})])"
-                            any_in_set = f"any(v is not None and {min_val[1]!r} <= _hash_percent(str(v), attributes.get('__seed', '')) < {max_val[1]!r} for v in ({all_to_set}))"
+                            attribute, minimum, maximum = func_args
+                            any_in_set = f"_in_split(attributes, {attribute[1]!r}, {minimum[1]!r}, {maximum[1]!r})"
                             return f"({any_in_set} {self._py_op_map[op]} {arg2!r})"
                         else:
                             assert False, "unreachable"  # pragma: no cover
@@ -564,7 +578,7 @@ class _FilterSet:
                             return f"{lhs} {self._py_op_map[op]} sets[{arg2!r}]"
                         elif op in {"LT", "LE", "GT", "GE"}:
                             compat_types = "str" if isinstance(arg2, str) else "(int, float)"
-                            return f"(lambda value: isinstance(value, {compat_types}) and value {self._py_op_map[op]} {arg2!r})({lhs})"
+                            return f"(isinstance((value := {lhs}), {compat_types}) and value {self._py_op_map[op]} {arg2!r})"
                         else:
                             return f"{lhs} {self._py_op_map[op]} {arg2!r}"
                     case "ATTR":
@@ -617,15 +631,20 @@ class _FilterSet:
         flag_refs: set[str] = set()
         rule_refs: set[str] = set()
         inlined = self._inline(self._filters[name], seen, sets, flag_refs, rule_refs)
-        optimized = self._optimize(inlined)
+        # Without flag or rule references every operand has the same cost.
+        optimized = self._optimize(inlined) if flag_refs or rule_refs else inlined
         py_expr = self._pythonize(optimized, flags, rules)
         code_str = f"""
 def a(attributes):
     return {py_expr}
 """
-        py_code = compile(code_str, "", "exec")
+        py_code = self._predicate_code.get(code_str)
+        if py_code is None:
+            py_code = compile(code_str, "", "exec")
+            self._predicate_code[code_str] = py_code
         _locals = {}
         _globals = {
+            "_in_split": _in_split,
             "sets": sets,
             "flags": flags,
             "rules": rules,
@@ -641,6 +660,19 @@ def a(attributes):
 
 with open(os.path.join(os.path.dirname(__file__), "config_schema.json")) as f:
     _config_schema = json.load(f)
+
+# The bundled schema is fixed for the lifetime of the module. Validate it once,
+# while retaining jsonschema.validate's best-match error selection for inputs.
+_config_validator_type = jsonschema.validators.validator_for(_config_schema)
+_config_validator_type.check_schema(_config_schema)
+_config_validator = _config_validator_type(_config_schema)
+
+
+def _validate_config(config: DictConfig) -> None:
+    """Validate a configuration using the same error selection as jsonschema.validate."""
+    error = jsonschema.exceptions.best_match(_config_validator.iter_errors(config))
+    if error is not None:
+        raise error
 
 
 class _CompiledRule:
@@ -753,7 +785,7 @@ class CompiledConfig:
         Args:
             c: The config dictionary to compile
         """
-        jsonschema.validate(c, _config_schema)
+        _validate_config(c)
 
         compiled_rules: dict[str, _CompiledRule] = {}
 
@@ -817,6 +849,7 @@ class CompiledConfig:
 
         rules = list(c.get("rules", {}).items())
         rules.sort(key=lambda x: (-x[1].get("priority", 0), x[0]))
+        action_code = {}
         for rule_name, r in rules:
             # Flag independent rule.
             compiled_rule = _CompiledRule()
@@ -880,7 +913,10 @@ class CompiledConfig:
                 lines += [f"  {line}" for line in (py_common + py_lines)]
                 lines += ["  return None"]
                 lines_str = "\n".join(lines)
-                code = compile(lines_str, "", "exec")
+                code = action_code.get(lines_str)
+                if code is None:
+                    code = compile(lines_str, "", "exec")
+                    action_code[lines_str] = code
                 _locals = {}
                 exec(code, globals, _locals)
                 reval = _CompiledFlagRule()
@@ -896,10 +932,15 @@ class CompiledConfig:
 
         # Ensure no circular references to feature flags or rules from rule filters.
 
+        # A finished subtree has already been checked on every outgoing edge.
+        checked = set()
+
         def _check_circular_ref(
             entity: CompiledFlag | _CompiledFlagRule | _CompiledRule,
             must_exclude: tuple[set[str], set[str]],
         ):
+            if entity in checked:
+                return
             flag_refs, rule_refs = must_exclude
             if isinstance(entity, CompiledFlag):
                 flag_refs = flag_refs | {entity.name}
@@ -924,15 +965,15 @@ class CompiledConfig:
             else:  # pragma: no cover
                 assert False, "unreachable"  # pragma: no cover
 
+            checked.add(entity)
+
         for r in compiled_rules.values():
             _check_circular_ref(r, (set(), set()))
 
         cc = CompiledConfig()
         cc.flags = flags
         cc._feafea_checksum = _feafea_checksum
-        chk = md5()
-        chk.update(cc._feafea_checksum.encode())
-        chk.update(b"-")
+        chk = _checksum_prefix.copy()
         chk.update(json.dumps(c, sort_keys=True).encode())
         cc.checksum = chk.hexdigest()
         return cc
@@ -959,15 +1000,6 @@ class FlagEvaluation:
     rule: str | Literal[""]
     reason: Literal["const_rule", "default"]
     timestamp: float
-
-
-_prom_labels = ["flag", "variant", "default", "rule", "reason"]
-_prom_eval_duration = Histogram(
-    "feafea_evaluation_duration_seconds",
-    "Flag evaluation duration in seconds",
-    buckets=[1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1],
-    labelnames=_prom_labels,
-)
 
 
 class Evaluator:
@@ -998,24 +1030,17 @@ class Evaluator:
         for k, v in attributes.items():
             if not isinstance(k, str):
                 raise TypeError(f"attribute key must be a string, not {type(k).__name__}")
-            if not isinstance(v, (str, int, float, bool, set, type(None))):
+            if type(v) is str or type(v) is int:
+                continue
+            if not isinstance(v, _ATTRIBUTE_VALUE_TYPES):
                 raise TypeError(f"attribute value must be a string, int, float, bool, set, None, not {type(v).__name__}")
             if isinstance(v, set) and len(v) > 0:
                 fel = next(iter(v))
                 if not isinstance(fel, (str, int)):
                     raise TypeError(f"set values must be strings and ints not {type(fel).__name__}")
-                if not all(isinstance(e, type(fel)) for e in v):
-                    raise TypeError("set values must be of the same type")
-
-    def _record_eval_metrics(self, e: FlagEvaluation, dur: float):
-        labels = {
-            "flag": e.flag,
-            "variant": str(e.variant),
-            "default": str(e.default),
-            "rule": e.rule,
-            "reason": e.reason,
-        }
-        _prom_eval_duration.labels(**labels).observe(dur)
+                for e in v:
+                    if not isinstance(e, type(fel)):
+                        raise TypeError("set values must be of the same type")
 
     def detailed_evaluate_all(self, config: CompiledConfig, names: Iterable[str], attributes: Attributes = {}) -> dict[str, FlagEvaluation]:
         """
@@ -1024,31 +1049,28 @@ class Evaluator:
         """
         assert config._feafea_checksum == _feafea_checksum, "incompatible config"
         self._validate_attributes_type(attributes)
-        merged_attributes = {"__now": time.time(), **attributes}
-        now = merged_attributes["__now"]
+        now = time.time()
+        if type(attributes) is dict and not attributes:
+            merged_attributes = {"__now": now}
+        else:
+            merged_attributes = {"__now": now, **attributes}
+            now = merged_attributes["__now"]
 
-        # Evaluate flags
-
-        fe: dict[str, FlagEvaluation] = {}
+        evaluations: dict[str, FlagEvaluation] = {}
         for name in set(names):
             flag = config.flags.get(name)
             if flag is None:
                 raise ValueError(f"Flag {name} does not exist in the config")
-            start = time.perf_counter()
-            e = flag.eval(merged_attributes)
-            e.attributes = merged_attributes
-            e.timestamp = now
-            dur = time.perf_counter() - start
-            self._record_eval_metrics(e, dur)
-            fe[name] = e
-
-        # Record evaluations
+            evaluation = flag.eval(merged_attributes)
+            evaluation.attributes = merged_attributes
+            evaluation.timestamp = now
+            evaluations[name] = evaluation
 
         if self._record_evaluations:
             with self._evaluations_mu:
-                self._evaluations.extend(fe.values())
+                self._evaluations.extend(evaluations.values())
 
-        return fe
+        return evaluations
 
     def pop_evaluations(self) -> list[FlagEvaluation]:
         """

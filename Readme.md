@@ -58,6 +58,18 @@ uv run --locked ruff check .
 Run `./scripts/generate_coverage_report.sh` for the local coverage report.
 Use `uv lock --upgrade` to update the locked dependencies.
 
+To measure compilation and evaluation performance, run the benchmarks on the
+same machine before and after a change:
+
+```bash
+uv run --locked python -m benchmarks.benchmark_engine --output /tmp/feafea-before.json
+uv run --locked python -m benchmarks.benchmark_engine --compare /tmp/feafea-before.json
+```
+
+The script reports the median of seven timing samples per workload; use
+`--repeat` to change the sample count. Results depend on machine load and are
+not a substitute for measurements of an application's own configuration.
+
 ## Concepts
 
 - **Feature Flag**: A named flag of either int, str or bool type. It has two or
