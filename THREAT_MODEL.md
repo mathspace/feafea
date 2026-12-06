@@ -54,3 +54,13 @@ Confidence in the source-described data flow is separate from confidence in expl
 Repository: github.com/mathspace/feafea
 
 Version: 2322cfe515339ee25e4f60a026903639c7d2711d
+
+## Dependabot dependency-update boundary
+
+The proposed configuration activates monthly version checks once merged. GitHub's Dependabot service reads configured manifests, lockfiles and workflow references, contacts upstream sources, and can create update branches and pull requests using its GitHub-managed identity. Effective repository and private-registry access must be verified in GitHub settings. If an Actions manifest is absent, that job may report a missing file until one is added.
+
+Dependabot update jobs run on GitHub Actions runners even when repository or organization Actions policies would disable or restrict ordinary workflows. Package-manager processing and external dependencies therefore cross a hosted execution and network boundary; do not rely on those Actions policy settings to block Dependabot. Review runner access, bot permissions, private-registry credentials and network controls separately.
+
+Upstream package releases and action references are untrusted. A compromised upstream release or updater could propose malicious changes; running updated dependencies in CI or deployments can cross into runner or application authority if the change is accepted. Review diffs and provenance, use the repository's actual branch protections, checks and human approval, and keep bot and CI credentials least-privileged. The effectiveness of these controls is an external setting and is not established by this file.
+
+Where Dependabot security updates are enabled, security-update PRs are triggered by vulnerability alerts rather than by the monthly version-update schedule. Their enablement is an external setting that can change; semantic version-update filters do not limit security update types. See [Dependabot on Actions](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependabot-on-actions) and [vulnerability detection](https://docs.github.com/en/code-security/reference/supply-chain-security/troubleshoot-dependabot/vulnerability-detection).
